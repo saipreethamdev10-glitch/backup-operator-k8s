@@ -24,7 +24,6 @@ services:
       - ../backup_operator:/build/backup_operator:ro
       - ../Dockerfile:/build/Dockerfile:ro
       - ../requirements.txt:/build/requirements.txt:ro
-      - ${HOME}/.pip/pip.conf:/build/pip.conf:ro
       - k8s-kubeconfig:/k8s-kubeconfig
     environment:
       CLUSTER_NAME: backuppolicy-local
