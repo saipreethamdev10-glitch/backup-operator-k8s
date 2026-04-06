@@ -1,0 +1,64 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backuppolicy-operator
+  namespace: backuppolicy-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: backuppolicy-operator
+rules:
+  # BackupPolicy CRD — full access for reconciliation
+  - apiGroups: ["ops.example.com"]
+    resources: ["backuppolicies"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: ["ops.example.com"]
+    resources: ["backuppolicies/status"]
+    verbs: ["get", "patch", "update"]
+
+  # CronJobs — operator creates/manages these
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs/status"]
+    verbs: ["get"]
+
+  # Jobs — read-only for status tracking
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch"]
+
+  # PVCs — read-only for validation
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list"]
+
+  # Events — Kopf posts Kubernetes events for observability
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+
+  # CRDs — Kopf needs to list CRDs at startup for resource discovery
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
+
+  # Kopf peering — multi-operator coordination
+  - apiGroups: ["kopf.dev"]
+    resources: ["clusterkopfpeerings"]
+    verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: backuppolicy-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: backuppolicy-operator
+subjects:
+  - kind: ServiceAccount
+    name: backuppolicy-operator
+    namespace: backuppolicy-system

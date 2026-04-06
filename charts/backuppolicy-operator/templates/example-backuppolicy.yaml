@@ -1,0 +1,30 @@
+{{- if .Values.exampleBackupPolicy.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data-pvc
+  namespace: default
+  labels:
+    {{- include "backuppolicy-operator.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: ops.example.com/v1alpha1
+kind: BackupPolicy
+metadata:
+  name: daily-db-backup
+  namespace: default
+  labels:
+    {{- include "backuppolicy-operator.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "10"
+spec:
+  schedule: "0 2 * * *"
+  target: postgres-data-pvc
+  retention: 7
+  suspend: false
+{{- end }}

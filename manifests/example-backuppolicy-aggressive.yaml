@@ -1,0 +1,10 @@
+apiVersion: ops.example.com/v1alpha1
+kind: BackupPolicy
+metadata:
+  name: aggressive-backup-test
+  namespace: default
+spec:
+  schedule: "*/5 * * * *"
+  target: postgres-data-pvc
+  retention: 2
+  suspend: false

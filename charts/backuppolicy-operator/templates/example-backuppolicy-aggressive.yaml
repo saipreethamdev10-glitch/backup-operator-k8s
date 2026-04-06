@@ -1,0 +1,17 @@
+{{- if .Values.aggressiveBackupTest.enabled }}
+apiVersion: ops.example.com/v1alpha1
+kind: BackupPolicy
+metadata:
+  name: aggressive-backup-test
+  namespace: default
+  labels:
+    {{- include "backuppolicy-operator.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "10"
+spec:
+  schedule: "*/5 * * * *"
+  target: postgres-data-pvc
+  retention: 2
+  suspend: false
+{{- end }}

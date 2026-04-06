@@ -1,0 +1,10 @@
+apiVersion: ops.example.com/v1alpha1
+kind: BackupPolicy
+metadata:
+  name: daily-db-backup
+  namespace: default
+spec:
+  schedule: "0 2 * * *"       # Every day at 2:00 AM UTC
+  target: postgres-data-pvc    # PVC to back up
+  retention: 7                 # Keep last 7 successful backups
+  suspend: false

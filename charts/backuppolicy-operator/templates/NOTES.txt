@@ -1,0 +1,61 @@
+BackupPolicy Operator has been installed.
+
+Namespace: {{ .Release.Namespace }}
+Release:   {{ .Release.Name }}
+
+Verify the operator is running:
+
+  kubectl -n {{ .Release.Namespace }} get pods
+
+Check the CRD is registered:
+
+  kubectl get crd backuppolicies.ops.example.com
+
+Create a BackupPolicy:
+
+  kubectl apply -f - <<'EOF'
+  apiVersion: ops.example.com/v1alpha1
+  kind: BackupPolicy
+  metadata:
+    name: my-backup
+    namespace: default
+  spec:
+    schedule: "0 2 * * *"
+    target: <your-pvc-name>
+    retention: 7
+  EOF
+
+List all BackupPolicies:
+
+  kubectl get backuppolicies -A
+
+{{- if .Values.metrics.enabled }}
+
+Prometheus metrics are exposed on port {{ .Values.metrics.port }}.
+To view them:
+
+  kubectl -n {{ .Release.Namespace }} port-forward deploy/{{ include "backuppolicy-operator.fullname" . }} {{ .Values.metrics.port }}:{{ .Values.metrics.port }}
+  curl http://localhost:{{ .Values.metrics.port }}/metrics | grep backuppolicy
+{{- end }}
+
+{{- if .Values.exampleBackupPolicy.enabled }}
+
+An example BackupPolicy (daily-db-backup) and dummy PVC have been created in the default namespace.
+{{- end }}
+
+{{- if .Values.aggressiveBackupTest.enabled }}
+
+An aggressive test BackupPolicy (aggressive-backup-test) has been created:
+  - Schedule: every 5 minutes
+  - Retention: 2 (oldest jobs are garbage-collected after the 3rd run)
+
+Watch retention cleanup in action:
+
+  kubectl get jobs -n default -w
+  kubectl logs job/<job-name> -n default
+{{- end }}
+
+NOTE: CRDs are installed from the crds/ directory on first install only.
+Helm does not update or delete CRDs automatically. To upgrade CRDs:
+
+  kubectl apply -f charts/backuppolicy-operator/crds/

@@ -1,0 +1,197 @@
+# BackupPolicy Operator - Kind-in-Docker development environment
+#
+# Setup (creates cluster, builds operator, deploys via Helm):
+#   docker compose --profile setup up kind-setup
+#
+# Interactive kubectl:
+#   docker compose --profile tools up -d kubectl
+#   docker compose exec kubectl kubectl get backuppolicies -A
+#   docker compose exec kubectl kubectl -n backuppolicy-system logs deploy/backuppolicy-operator
+#
+# Teardown (deletes cluster):
+#   docker compose --profile teardown up kind-teardown
+
+services:
+  kind-setup:
+    image: alpine:3.19
+    container_name: backuppolicy-kind-setup
+    profiles:
+      - setup
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./kind-config.yaml:/kind-config.yaml:ro
+      - ../charts/backuppolicy-operator:/chart:ro
+      - ../backup_operator:/build/backup_operator:ro
+      - ../Dockerfile:/build/Dockerfile:ro
+      - ../requirements.txt:/build/requirements.txt:ro
+      - ${HOME}/.pip/pip.conf:/build/pip.conf:ro
+      - k8s-kubeconfig:/k8s-kubeconfig
+    environment:
+      CLUSTER_NAME: backuppolicy-local
+      KIND_NODE_IMAGE: kindest/node:v1.30.0
+      OPERATOR_IMAGE: backuppolicy-operator:latest
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        set -e
+        echo "=== BackupPolicy Operator — Kind Setup ==="
+
+        # Install dependencies
+        apk add --no-cache curl docker-cli bash openssl
+
+        # Install kind
+        curl -sLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.22.0/kind-linux-amd64
+        chmod +x /usr/local/bin/kind
+
+        # Install kubectl
+        KUBECTL_VERSION=$$(curl -sL https://dl.k8s.io/release/stable.txt)
+        curl -sLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+        chmod +x /usr/local/bin/kubectl
+
+        # Install Helm
+        curl -sL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+        # Pull node image
+        echo "Pulling Kind node image..."
+        docker pull $${KIND_NODE_IMAGE} || true
+
+        # Create cluster if it doesn't already exist
+        if kind get clusters 2>/dev/null | grep -q "$${CLUSTER_NAME}"; then
+          echo "Cluster $${CLUSTER_NAME} already exists — skipping creation"
+        else
+          echo "Creating Kind cluster..."
+          kind create cluster \
+            --name $${CLUSTER_NAME} \
+            --image $${KIND_NODE_IMAGE} \
+            --config /kind-config.yaml \
+            --wait 120s
+        fi
+
+        # Connect Kind control-plane to our network so kubectl can reach it
+        docker network connect backuppolicy-network $${CLUSTER_NAME}-control-plane 2>/dev/null || true
+
+        # Get the IP from our shared network
+        CONTROL_PLANE_IP=$$(docker inspect -f '{{(index .NetworkSettings.Networks "backuppolicy-network").IPAddress}}' $${CLUSTER_NAME}-control-plane)
+        echo "Control plane IP on backuppolicy-network: $${CONTROL_PLANE_IP}"
+
+        # Export kubeconfig with internal IP and skip TLS verify
+        # (cert only covers the kind-network IP, not our backuppolicy-network IP)
+        kind export kubeconfig --name $${CLUSTER_NAME} --kubeconfig /tmp/kubeconfig
+        sed -i "s|server:.*|server: https://$${CONTROL_PLANE_IP}:6443|g" /tmp/kubeconfig
+        sed -i "s|certificate-authority-data:.*|insecure-skip-tls-verify: true|g" /tmp/kubeconfig
+        cp /tmp/kubeconfig /k8s-kubeconfig/kubeconfig
+        export KUBECONFIG=/tmp/kubeconfig
+
+        # Wait for API server
+        echo "Waiting for Kubernetes API..."
+        for i in $$(seq 1 30); do
+          if kubectl get nodes >/dev/null 2>&1; then
+            echo "Kubernetes API ready"
+            break
+          fi
+          sleep 2
+        done
+
+        # Build and load the operator image
+        echo "Building operator image..."
+        docker build -t $${OPERATOR_IMAGE} /build
+        echo "Loading operator image into Kind..."
+        kind load docker-image $${OPERATOR_IMAGE} --name $${CLUSTER_NAME}
+
+        # Clean up any stuck Helm release from a previous failed run
+        helm uninstall backuppolicy-operator --namespace backuppolicy-system --no-hooks 2>/dev/null || true
+
+        # Deploy via Helm (install or upgrade)
+        echo "Deploying operator via Helm..."
+        helm upgrade --install backuppolicy-operator /chart \
+          --namespace backuppolicy-system --create-namespace \
+          --set image.pullPolicy=Never \
+          --set exampleBackupPolicy.enabled=true \
+          --set aggressiveBackupTest.enabled=true \
+          --timeout 300s --debug
+
+        # Wait for operator deployment only (avoids blocking on unbound PVCs)
+        echo "Waiting for operator pod to be ready..."
+        kubectl -n backuppolicy-system wait --for=condition=Available \
+          deploy -l app.kubernetes.io/name=backuppolicy-operator --timeout=120s
+
+        echo ""
+        echo "=== Setup complete ==="
+        echo ""
+        echo "Next steps:"
+        echo "  docker compose --profile tools up -d kubectl"
+        echo "  docker compose exec kubectl kubectl get backuppolicies -A"
+        echo "  docker compose exec kubectl kubectl get cronjobs -A"
+        echo "  docker compose exec kubectl kubectl -n backuppolicy-system logs deploy/backuppolicy-operator"
+    networks:
+      - backuppolicy-network
+
+  kubectl:
+    image: bitnami/kubectl:latest
+    container_name: backuppolicy-kubectl
+    profiles:
+      - tools
+    user: root
+    volumes:
+      - k8s-kubeconfig:/k8s-kubeconfig:ro
+    environment:
+      KUBECONFIG: /tmp/kubeconfig
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        cp /k8s-kubeconfig/kubeconfig /tmp/kubeconfig
+        echo "=== kubectl ready ==="
+        echo ""
+        kubectl get nodes
+        echo ""
+        echo "Operator status:"
+        kubectl -n backuppolicy-system get pods
+        echo ""
+        echo "BackupPolicies:"
+        kubectl get backuppolicies -A 2>/dev/null || echo "(none yet)"
+        echo ""
+        echo "CronJobs:"
+        kubectl get cronjobs -A -l app.kubernetes.io/managed-by=backuppolicy-operator 2>/dev/null || echo "(none yet)"
+        echo ""
+        echo "Usage: docker compose exec kubectl kubectl <command>"
+        tail -f /dev/null
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - backuppolicy-network
+
+  kind-teardown:
+    image: alpine:3.19
+    container_name: backuppolicy-kind-teardown
+    profiles:
+      - teardown
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - k8s-kubeconfig:/k8s-kubeconfig
+    environment:
+      CLUSTER_NAME: backuppolicy-local
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        set -e
+        echo "=== Tearing down Kind cluster ==="
+        apk add --no-cache curl docker-cli
+        curl -sLo /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.22.0/kind-linux-amd64
+        chmod +x /usr/local/bin/kind
+        kind delete cluster --name $${CLUSTER_NAME}
+        rm -f /k8s-kubeconfig/kubeconfig
+        echo "=== Cluster deleted ==="
+    networks:
+      - backuppolicy-network
+
+volumes:
+  k8s-kubeconfig:
+    driver: local
+
+networks:
+  backuppolicy-network:
+    name: backuppolicy-network
+    driver: bridge

@@ -1,0 +1,32 @@
+image:
+  repository: backuppolicy-operator
+  tag: latest
+  pullPolicy: IfNotPresent
+
+operator:
+  logLevel: "--verbose"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+metrics:
+  enabled: true
+  port: 8080
+
+serviceAccount:
+  # Override the auto-generated name (defaults to <release>-backuppolicy-operator)
+  name: ""
+
+kopfPeering:
+  enabled: true
+
+exampleBackupPolicy:
+  enabled: false
+
+aggressiveBackupTest:
+  enabled: false

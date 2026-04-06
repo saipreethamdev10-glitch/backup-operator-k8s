@@ -1,0 +1,14 @@
+apiVersion: v2
+name: backuppolicy-operator
+description: Kubernetes operator for managing BackupPolicy resources and their associated CronJobs
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - backup
+  - operator
+  - kopf
+  - cronjob
+home: https://github.com/example/k8s-operator
+maintainers:
+  - name: Platform Team
